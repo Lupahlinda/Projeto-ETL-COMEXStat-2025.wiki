@@ -1,204 +1,361 @@
-# Arquitetura do Pipeline ETL
+# API e Módulos
 
-## Visão Geral
-
-O pipeline ETL processa dados de exportação brasileira em 4 fases principais:
+## Estrutura de Módulos
 
 ```
-┌─────────────┐    ┌─────────────┐    ┌─────────────┐    ┌─────────────┐
-│   EXTRACT   │ -> │  TRANSFORM  │ -> │  REGRESSÃO  │ -> │    LOAD     │
-│             │    │             │    │             │    │             │
-│ CSV Local   │    │ Enriquecer  │    │ Prever      │    │ Modelo +    │
-│ Dicionários │    │ Filtrar     │    │ VL_FOB      │    │ SQL + CSV   │
-└─────────────┘    └─────────────┘    └─────────────┘    └─────────────┘
+src/
+├── extract.py      # Extração de dados
+├── map.py          # Transformação e enriquecimento
+├── regressao.py    # Análise preditiva
+├── load.py         # Carga e modelagem
+└── validate.py     # Validações
 ```
 
 ---
 
-## Fase 1: EXTRAÇÃO (`extract.py`)
+## extract.py
 
-### Fonte de Dados
+Módulo de extração de dados de arquivos CSV.
 
-O pipeline ETL usa **exclusivamente dados locais**:
+### ler_dados_csv(file_path, delimiter=";")
 
-- Usa arquivos CSV pré-existentes na pasta `input/`
-- Arquivo principal: `input/Exportacoes_reduzidos.csv`
-- Vantagens: Mais rápido, sem dependência de internet, dados fixos
-- Uso: Desenvolvimento, testes e produção
+Lê um arquivo CSV e retorna um DataFrame pandas.
 
-### Como Executar
+**Parâmetros:**
+| Parâmetro | Tipo | Padrão | Descrição |
+|-----------|------|--------|-----------|
+| file_path | str | - | Caminho do arquivo CSV |
+| delimiter | str | ";" | Separador de campos |
 
-No Linux, use o script shell que ativa automaticamente o ambiente virtual:
+**Retorno:** DataFrame pandas
 
-```bash
-bash executar.sh
-```
-
-Em outros sistemas operacionais:
-
-```bash
-python main.py
-```
-
-### Entradas
-- `input/Exportacoes_reduzidos.csv` - Dados de exportação 2025 (local)
-- Dicionários em `dicionarios/` para enriquecimento
-
-### Colunas do CSV
-| Coluna | Descrição |
-|--------|-----------|
-| CO_ANO | Ano |
-| CO_MES | Mês |
-| CO_NCM | Código NCM do produto |
-| CO_UNID | Código da unidade |
-| CO_PAIS | Código do país de destino |
-| SG_UF_NCM | Sigla do estado |
-| CO_VIA | Código da via de transporte |
-| CO_URF | Código da URF |
-| QT_ESTAT | Quantidade estatística |
-| KG_LIQUIDO | Peso líquido (kg) |
-| VL_FOB | Valor FOB |
-| flag | Flag de validação |
-
-### Funções Principais
+**Exemplo:**
 ```python
-ler_dados_csv(file_path, delimiter=";")                    # Lê CSV
-baixar_csv(url, filename)                                 # Usa dados locais
-baixar_totais_validacao(url, filename)                    # Validação local
+from src.extract import ler_dados_csv
+
+df = ler_dados_csv("input/Exportacoes_reduzidos.csv", delimiter=";")
+print(f"Carregados {len(df)} registros")
+```
+
+### ler_csv_para_validacao(file_path, delimiter=";")
+
+Lê CSV para validação de dados.
+
+**Parâmetros:** Iguais a `ler_dados_csv`
+
+**Retorno:** DataFrame pandas
+
+### baixar_csv(url, filename)
+
+Verifica e retorna dados locais de exportações.
+
+**Nota:** O projeto usa exclusivamente dados locais do arquivo input/Exportacoes_reduzidos.csv.
+
+---
+
+## map.py
+
+Módulo de transformação e enriquecimento de dados.
+
+### detectar_valores_vazios(df: pd.DataFrame) -> pd.DataFrame
+
+Detecta e preenche valores vazios (NaN) com zeros.
+
+**Parâmetros:**
+| Parâmetro | Tipo | Descrição |
+|-----------|------|-----------|
+| df | pd.DataFrame | DataFrame de entrada |
+
+**Retorno:** DataFrame com valores vazios preenchidos
+
+**Exemplo:**
+```python
+from src.map import detectar_valores_vazios
+
+df_limpo = detectar_valores_vazios(df)
+```
+
+### expandir_estados(df, sg_uf_dict_path)
+
+Expande dados com informações de estados brasileiros.
+
+**Parâmetros:**
+| Parâmetro | Tipo | Descrição |
+|-----------|------|-----------|
+| df | pd.DataFrame | DataFrame de entrada |
+| sg_uf_dict_path | str | Caminho para dict_sg_uf.csv |
+
+**Retorno:** DataFrame enriquecido com colunas de estado
+
+### expandir_paises(df, dict_country_path)
+
+Expande dados com informações de países.
+
+**Parâmetros:**
+| Parâmetro | Tipo | Descrição |
+|-----------|------|-----------|
+| df | pd.DataFrame | DataFrame de entrada |
+| dict_country_path | str | Caminho para dict_country.csv |
+
+**Retorno:** DataFrame enriquecido com colunas de país
+
+### expandir_ncm(df, dict_ncm_path)
+
+Expande dados com informações de produtos NCM.
+
+**Parâmetros:**
+| Parâmetro | Tipo | Descrição |
+|-----------|------|-----------|
+| df | pd.DataFrame | DataFrame de entrada |
+| dict_ncm_path | str | Caminho para dict_ncm_product.csv |
+
+**Retorno:** DataFrame enriquecido com colunas de produto
+
+### expandir_urf(df, dict_urf_path)
+
+Expande dados com informações de URFs (Unidades da Receita Federal).
+
+**Parâmetros:**
+| Parâmetro | Tipo | Descrição |
+|-----------|------|-----------|
+| df | pd.DataFrame | DataFrame de entrada |
+| dict_urf_path | str | Caminho para dict_urf.csv |
+
+**Retorno:** DataFrame enriquecido com colunas de URF
+
+### agro_filtering(df) -> pd.DataFrame
+
+Filtra dados removendo registros inválidos (flag=0).
+
+**Parâmetros:**
+| Parâmetro | Tipo | Descrição |
+|-----------|------|-----------|
+| df | pd.DataFrame | DataFrame de entrada |
+
+**Retorno:** DataFrame filtrado
+
+### expandir_dados(df) -> pd.DataFrame
+
+Executa todas as expansões em sequência.
+
+**Fluxo interno:**
+1. expandir_estados
+2. expandir_paises
+3. expandir_urf
+4. expandir_ncm
+5. agro_filtering
+
+**Exemplo:**
+```python
+from src.map import expandir_dados
+
+df_enriquecido = expandir_dados(df)
 ```
 
 ---
 
-## Fase 2: TRANSFORMAÇÃO (`map.py`)
+## regressao.py
 
-### Fluxo de Transformação
+Módulo de análise preditiva usando regressão linear.
 
+### aplicar_regressao_completa(df, produto=None)
+
+Aplica modelo de regressão linear completo.
+
+**Parâmetros:**
+| Parâmetro | Tipo | Padrão | Descrição |
+|-----------|------|--------|-----------|
+| df | pd.DataFrame | - | Dataset com dados de exportação |
+| produto | str | None | Produto específico ou None para todos |
+
+**Retorno:** dict com métricas do modelo
+
+```python
+{
+    'produto': str,
+    'mse': float,
+    'mae': float,
+    'registros_analisados': int,
+    'total_registros': int
+}
 ```
-Dados Brutos
-    │
-    ├──► detectar_valores_vazios() ──► Preenche NaN com 0
-    │
-    ├──► expandir_estados() ─────────► Merge com dict_sg_uf.csv
-    │
-    ├──► expandir_paises() ──────────► Merge com dict_country.csv
-    │
-    ├──► expandir_urf() ─────────────► Merge com dict_urf.csv
-    │
-    ├──► expandir_ncm() ─────────────► Merge com dict_ncm_product.csv
-    │
-    └──► agro_filtering() ─────────────► Remove flag=0 (inválidos)
-```
 
-### Dicionários Utilizados
-
-| Dicionário | Coluna de Join | Descrição |
-|------------|----------------|-----------|
-| dict_sg_uf.csv | SG_UF_NCM | Estados brasileiros |
-| dict_country.csv | CO_PAIS | Países de destino |
-| dict_urf.csv | CO_URF | Unidades da Receita Federal |
-| dict_ncm_product.csv | CO_NCM | Produtos NCM |
-| dict_via.csv | CO_VIA | Vias de transporte |
-| dict_bloco.csv | CO_BLOCO | Blocos econômicos |
-| dict_municipio.csv | CO_MUNICIPIO | Municípios |
-
----
-
-## Fase 3: ANÁLISE PREDITIVA (`regressao.py`)
-
-### Modelo de Regressão Linear
-
-**Objetivo**: Prever o valor FOB das exportações
-
-**Features (X)**:
+**Features utilizadas:**
 - CO_ANO, CO_MES
 - CO_NCM, CO_UNID
 - CO_PAIS, SG_UF_NCM
 - CO_VIA, CO_URF
 - QT_ESTAT, KG_LIQUIDO
 
-**Target (y)**: VL_FOB
+**Target:** VL_FOB
 
-**Pré-processamento**:
+**Métricas calculadas:**
+- MAE (Mean Absolute Error)
+- MSE (Mean Squared Error)
+- RMSE (Root Mean Squared Error)
+- R² Score
+
+**Exemplo:**
 ```python
-ColumnTransformer([
-    ('cat', OneHotEncoder(handle_unknown='ignore'), 
-     ['CO_PAIS', 'SG_UF_NCM'])
-], remainder='passthrough')
+from src.regressao import aplicar_regressao_completa
+
+# Analisar todos os produtos
+resultado = aplicar_regressao_completa(df)
+print(f"R²: {resultado['r2']:.4f}")
+
+# Analisar produto específico
+resultado = aplicar_regressao_completa(df, produto="CARNES")
 ```
 
-### Métricas Calculadas
+### aplicar_regressao(df, produto)
 
-| Métrica | Descrição |
-|---------|-----------|
-| MAE | Mean Absolute Error |
-| MSE | Mean Squared Error |
-| RMSE | Root Mean Squared Error |
-| R² | Coefficient of Determination |
-
-### Visualizações Geradas
-
-O modelo gera um gráfico 2x2 com:
-1. **Previsões vs Valores Reais** - Scatter plot com linha ideal
-2. **Análise de Resíduos** - Resíduos vs valores previstos
-3. **Distribuição dos Resíduos** - Histograma
-4. **Painel de Métricas** - Estatísticas do modelo
+Função legada. Alias para `aplicar_regressao_completa`.
 
 ---
 
-## Fase 4: CARGA (`load.py`)
+## load.py
 
-### Saídas Geradas
+Módulo de carga e geração de modelos de dados.
 
-| Arquivo | Formato | Conteúdo |
-|---------|---------|----------|
-| dados_finais.csv | CSV | Dataset completo processado |
-| modelo_conceitual.html | HTML | Diagrama ER interativo (Mermaid.js) |
-| comexstat_mysql_schema.sql | SQL | Script para criar banco MySQL |
-| grafico_previsao_completo.png | PNG | Visualização da regressão |
+### executar_load_completo(df, output_file)
 
-### Modelo Dimensional (Star Schema)
+Executa a fase completa de load.
 
-**Tabelas de Dimensão**:
-- dim_tempo (ano, mês, trimestre)
-- dim_produto (NCM, descrição)
-- dim_pais (código, nome)
-- dim_estado (UF, nome)
-- dim_via (código, descrição)
-- dim_urf (código, nome)
+**Parâmetros:**
+| Parâmetro | Tipo | Padrão | Descrição |
+|-----------|------|--------|-----------|
+| df | pd.DataFrame | - | Dataset processado |
+| output_file | str | "output/dados_finais.csv" | Caminho de saída |
 
-**Tabela Fato**:
-- fato_exportacao (métricas de exportação)
+**Ações realizadas:**
+1. Verifica se dados já existem
+2. Carrega no banco (simulação)
+3. Gera HTML do modelo conceitual
+4. Gera script SQL MySQL
+
+**Exemplo:**
+```python
+from src.load import executar_load_completo
+
+executar_load_completo(df, "output/dados_finais.csv")
+```
+
+### gerar_html_modelo_conceitual(df, output_path)
+
+Gera arquivo HTML com diagrama ER interativo.
+
+**Parâmetros:**
+| Parâmetro | Tipo | Padrão | Descrição |
+|-----------|------|--------|-----------|
+| df | pd.DataFrame | - | Dataset para estatísticas |
+| output_path | str | "output/modelo_conceitual.html" | Caminho de saída |
+
+**Retorno:** bool (sucesso/falha)
+
+### gerar_sql_mysql_star_schema(df)
+
+Gera script SQL completo para MySQL com Star Schema.
+
+**Parâmetros:**
+| Parâmetro | Tipo | Descrição |
+|-----------|------|-----------|
+| df | pd.DataFrame | Dataset para gerar INSERTs |
+
+**Retorno:** bool (sucesso/falha)
+
+**Arquivo gerado:** `output/comexstat_mysql_schema.sql`
+
+**Conteúdo do SQL:**
+- DROP/CREATE DATABASE
+- CREATE TABLE para 6 dimensões + 1 fato
+- INSERTs com dados únicos
+- Views para Power BI
+- Índices otimizados
+- Instruções de integração
+
+### verificar_dados_existentes(file_path)
+
+Verifica se os dados já foram processados.
+
+**Parâmetros:**
+| Parâmetro | Tipo | Descrição |
+|-----------|------|-----------|
+| file_path | str | Caminho do arquivo CSV |
+
+**Retorno:** bool
+
+### carregar_dados_banco(df, db_name)
+
+Simula carregamento no banco de dados.
+
+**Parâmetros:**
+| Parâmetro | Tipo | Padrão | Descrição |
+|-----------|------|--------|-----------|
+| df | pd.DataFrame | - | Dataset a carregar |
+| db_name | str | "comexstat_db" | Nome do banco |
+
+**Retorno:** bool (sucesso/falha)
+
+**Nota:** Esta é uma simulação. A implementação real requer conector MySQL/PostgreSQL.
 
 ---
 
-## Fluxo Completo
+## validate.py
+
+Módulo de validação de dados.
+
+**Funções:**
+- Validação de estrutura CSV
+- Verificação de tipos de dados
+- Validação de consistência
+
+---
+
+## Exemplo de Uso Completo
 
 ```python
-# main.py
 from src.extract import ler_dados_csv
 from src.map import detectar_valores_vazios, expandir_dados
 from src.regressao import aplicar_regressao_completa
 from src.load import executar_load_completo
 
-# 1. Extrair
-df = ler_dados_csv(r"input\Exportacoes_reduzidos.csv")
+# 1. Extrair dados
+df = ler_dados_csv("input/Exportacoes_reduzidos.csv")
 
-# 2. Transformar
+# 2. Transformar dados
 df = detectar_valores_vazios(df)
 df = expandir_dados(df)
 
-# 3. Analisar
-resultado = aplicar_regressao_completa(df)
+# 3. Aplicar regressão
+metricas = aplicar_regressao_completa(df)
+print(f"Modelo R²: {metricas['r2']:.4f}")
 
-# 4. Carregar
-executar_load_completo(df, r"output\dados_finais.csv")
+# 4. Carregar e gerar outputs
+executar_load_completo(df, "output/dados_finais.csv")
 ```
 
 ---
 
-## Próximos Passos Sugeridos
+## Constantes e Configurações
 
-- [ ] Implementar carga real em banco MySQL/PostgreSQL
-- [ ] Adicionar logging estruturado
-- [ ] Criar testes unitários
-- [ ] Implementar validação de esquema
+### Caminhos de Arquivos (extract.py)
+
+```python
+input/Exportacoes_reduzidos.csv  # Dados de exportação locais
+```
+
+### Caminhos de Dicionários (map.py)
+
+```python
+dicionarios/dict_sg_uf.csv
+dicionarios/dict_country.csv
+dicionarios/dict_urf.csv
+dicionarios/dict_ncm_product.csv
+```
+
+### Configurações de Modelo (regressao.py)
+
+```python
+test_size = 0.2      # 20% para teste
+random_state = 42    # Seed para reprodutibilidade
+```
