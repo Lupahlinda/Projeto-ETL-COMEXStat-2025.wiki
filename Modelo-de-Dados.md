@@ -4,8 +4,6 @@
 
 O projeto implementa um modelo dimensional **Star Schema** para análise de dados de exportação.
 
-Exemplo de modelo de dados:
-
 ```
                     ┌─────────────────┐
                     │   dim_tempo     │
